@@ -13,6 +13,7 @@ def test_end_to_end():
         assert critical.json()['auto_actions_executed'] is False
         assert critical.json()['authentication_analysis'] is None
         assert critical.json()['anomaly_analysis'] is None
+        assert critical.json()['threat_classification'] is None
         new = client.post('/api/events', json={'user':'tester@example.test','type':'failed_login','ip':'192.0.2.10','country':'US'})
         assert new.status_code == 201
         event_id = new.json()['id']
@@ -29,6 +30,15 @@ def test_end_to_end():
         assert anomaly['features'] == {'failed_logins': 0, 'recent_failure_events': 1}
         assert 0 < anomaly['anomaly_score'] < 1
         assert saved.json()['anomaly_analysis'] == anomaly
+        classification = report.json()['threat_classification']
+        assert classification['model_version'] == 'auth-classifier-v1'
+        assert classification['label'] == 'routine'
+        assert 0 <= classification['score'] < classification['threshold']
+        assert saved.json()['threat_classification'] == classification
+        suspicious_event = client.get('/api/events/evt-002').json()
+        suspicious = client.post('/api/investigations/' + suspicious_event['id']).json()
+        assert suspicious['threat_classification']['label'] == 'suspicious'
+        assert suspicious['risk_score'] == 55
         assert client.post('/api/investigations/' + event_id).json()['id'] == report.json()['id']
         assert client.patch('/api/investigations/' + critical.json()['id'], json={'status':'resolved'}).json()['status'] == 'resolved'
         assert client.get('/api/stats').json()['investigations'] >= 2

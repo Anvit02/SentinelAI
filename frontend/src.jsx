@@ -517,7 +517,7 @@ function App() {
 
         <div className="sideBottom">
 
-          PROTOTYPE v0.3
+          PROTOTYPE v0.4
 
           <br />
 
@@ -1009,6 +1009,24 @@ function App() {
                           {" · "}
                           {report.anomaly_analysis.features.recent_failure_events} failure events for this account in 15 minutes
                         </p>
+                      </div>
+                    </section>
+                  )}
+
+                  {report.threat_classification && (
+                    <section className="reportTop" aria-label="Threat classification">
+                      <div>
+                        <h4>Threat classification</h4>
+                        <p>
+                          {report.threat_classification.label === "suspicious"
+                            ? "Suspicious authentication"
+                            : "Routine authentication"}
+                          {" · Score "}
+                          {report.threat_classification.score.toFixed(4)}
+                          {" · Threshold "}
+                          {report.threat_classification.threshold.toFixed(2)}
+                        </p>
+                        <p>{formatText(report.threat_classification.model)} · Trained on synthetic telemetry</p>
                       </div>
                     </section>
                   )}

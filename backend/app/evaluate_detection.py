@@ -14,7 +14,6 @@ from .auth_model import (
     TRAIN_SEED,
     analyze_authentication,
 )
-from .main import Base, Event, EventInput, detect, recent_failure_count
 from .telemetry import generate_events
 
 
@@ -41,6 +40,8 @@ def metrics(actual: list[bool], predictions: list[bool]) -> dict:
 
 
 def evaluate() -> dict:
+    from .main import Base, Event, EventInput, detect, recent_failure_count
+
     engine = create_engine("sqlite://")
     labels, rule_predictions, model_predictions = [], [], []
     anomaly_predictions, anomaly_scores = [], []

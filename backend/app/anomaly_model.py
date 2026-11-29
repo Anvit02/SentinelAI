@@ -20,9 +20,9 @@ def features(failed_logins: int, recent_failure_events: int) -> tuple[float, flo
     return log1p(failed_logins), log1p(recent_failure_events)
 
 
-def training_features():
+def telemetry_features(count: int, seed: int):
     history = defaultdict(deque)
-    for row in generate_events(TRAIN_COUNT, TRAIN_SEED):
+    for row in generate_events(count, seed):
         event = row["event"]
         timestamp = datetime.fromisoformat(event["occurred_at"])
         failures = history[event["user"]]
@@ -30,13 +30,13 @@ def training_features():
             failures.popleft()
         if event["type"] == "failed_login":
             failures.append(timestamp)
-        yield features(event["failed_logins"], len(failures))
+        yield features(event["failed_logins"], len(failures)), row["ground_truth"]["suspicious"]
 
 
 @lru_cache(maxsize=1)
 def trained_forest() -> IsolationForest:
     model = IsolationForest(contamination=CONTAMINATION, random_state=TRAIN_SEED)
-    return model.fit(list(training_features()))
+    return model.fit([values for values, _ in telemetry_features(TRAIN_COUNT, TRAIN_SEED)])
 
 
 @lru_cache(maxsize=1024)

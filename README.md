@@ -2,7 +2,7 @@
 
 A local-first security investigation system with a FastAPI backend, deterministic risk scoring, persistent investigation reports, and a React dashboard.
 
-**Status · v0.3.1 prototype in active development.** The demo uses synthetic security events.
+**Status · v0.4.0 prototype in active development.** The demo uses synthetic security events.
 
 ## Run the backend
 
@@ -101,10 +101,41 @@ calibration on operational logs. The existing rules still determine report
 severity and recommendations. Report reads compute the supplemental analysis
 from the event, so existing reports work without a database migration.
 
+## Evaluate supervised threat classification
+
+From `backend`, run `python -m app.classifier`. The classifier labels
+authentication events as routine or suspicious. It uses log-transformed
+retry counts and the account's failure-event count in the prior 15 minutes,
+including the current event if it is a failed login. Features exclude labels,
+scenario names, identities, and future events.
+
+Four independent generator seeds provide 4,000 training events, including
+391 positives. Cross-validation holds out an entire seed per fold.
+Logistic Regression and Random Forest use balanced class weights. XGBoost
+weights positives 9:1 based on the generator's nominal 10% positive rate.
+A grid search selects hyperparameters and the final model by mean
+cross-validation average precision before evaluation on a fifth seed.
+
+| Candidate | Cross-validation average precision |
+| --- | ---: |
+| Logistic Regression | 0.855 |
+| Random Forest | 0.838 |
+| XGBoost | 0.837 |
+
+At the fixed 0.50 threshold, the selected Logistic Regression model detected
+192 of 192 suspicious examples and flagged 156 of 1,808 routine examples on
+the held-out synthetic set. Precision was 55.2%, recall 100%, and F1 71.1%.
+Average precision was 0.828 and ROC AUC was 0.978. Scores reflect synthetic
+data and class weighting. Operational performance and calibration are unknown.
+
+New and existing authentication reports show the selected model, score,
+threshold, and label. Rule-based severity and analyst recommendations still
+come from the rule engine. Other event types omit this classification.
+
 ## Roadmap
 
-The next milestone is supervised threat classification. Later milestones
-cover hybrid scoring and explainability, an investigation copilot, retrieval,
-streaming, deployment, and portfolio preparation.
+The next milestone is hybrid scoring and explainability. Later milestones
+cover an investigation copilot, retrieval, streaming, deployment, and
+portfolio preparation.
 
 **Safety:** All identities and events are synthetic. Recommendations never automatically block accounts or IPs.
