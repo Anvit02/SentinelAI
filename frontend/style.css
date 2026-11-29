@@ -43,3 +43,38 @@ button.nav.active {
 button.nav:hover {
   background: #193a3b;
 }
+
+.riskReasons, .featureContributions {
+  color: #c0cee1;
+  font-size: 13px;
+}
+
+.featureContributions {
+  list-style: none;
+  padding: 0;
+}
+
+.featureContributions li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 16px;
+  margin-bottom: 10px;
+}
+
+.contributionTrack {
+  grid-column: 1 / -1;
+  background: #26364c;
+  border-radius: 4px;
+  height: 5px;
+  overflow: hidden;
+}
+
+.contributionTrack > span {
+  display: block;
+  height: 100%;
+  background: #f5ba89;
+}
+
+.contributionTrack > .negative {
+  background: #5fe4bb;
+}

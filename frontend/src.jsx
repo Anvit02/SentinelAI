@@ -517,7 +517,7 @@ function App() {
 
         <div className="sideBottom">
 
-          PROTOTYPE v0.4
+          PROTOTYPE v0.5
 
           <br />
 
@@ -978,6 +978,55 @@ function App() {
                   {/* ----------------------------------------
                       REPORT DETAILS
                   ---------------------------------------- */}
+
+                  {report.hybrid_risk && (
+                    <section className="reportTop" aria-label="Hybrid risk assessment">
+                      <div>
+                        <h4>Hybrid risk assessment</h4>
+                        {report.hybrid_risk.mode === "rules_only" ? (
+                          <p>Rule-based assessment for this event type.</p>
+                        ) : report.hybrid_risk.out_of_distribution ? (
+                          <p>Analyst review required. The event is outside the synthetic training range.</p>
+                        ) : (
+                          <>
+                            <p>
+                              {report.hybrid_risk.decision === "flagged" ? "Flagged for review" : "Below review threshold"}
+                              {" · Score "}
+                              {report.hybrid_risk.score.toFixed(2)}/100
+                              {" · Threshold "}
+                              {report.hybrid_risk.threshold}
+                            </p>
+                            <p>
+                              Rules {report.hybrid_risk.component_points.rules.toFixed(2)}
+                              {" · Anomaly "}{report.hybrid_risk.component_points.anomaly.toFixed(2)}
+                              {" · Classifier "}{report.hybrid_risk.component_points.classifier.toFixed(2)}
+                            </p>
+                          </>
+                        )}
+                        {report.hybrid_risk.mode === "hybrid" && report.hybrid_risk.reasons.length > 0 && (
+                          <ul className="riskReasons">
+                            {report.hybrid_risk.reasons.map(reason => <li key={reason}>{reason}</li>)}
+                          </ul>
+                        )}
+                        {report.hybrid_risk.classifier_explanation && (
+                          <>
+                            <p>Classifier SHAP contributions from a baseline of {(100 * report.hybrid_risk.classifier_explanation.baseline).toFixed(1)}%</p>
+                            <ul className="featureContributions">
+                              {Object.entries(report.hybrid_risk.classifier_explanation.contributions).map(([name, value]) => (
+                                <li key={name}>
+                                  <span>{formatText(name)}</span>
+                                  <span>{value >= 0 ? "+" : ""}{(100 * value).toFixed(2)} pp</span>
+                                  <span className="contributionTrack" aria-hidden="true">
+                                    <span className={value < 0 ? "negative" : ""} style={{width: `${100 * Math.abs(value)}%`}} />
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </>
+                        )}
+                      </div>
+                    </section>
+                  )}
 
                   {report.authentication_analysis && (
                     <section className="reportTop" aria-label="Authentication model">

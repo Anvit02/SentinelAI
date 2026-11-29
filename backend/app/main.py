@@ -30,6 +30,7 @@ from sqlalchemy.orm import (
 from .anomaly_model import HISTORY_WINDOW, analyze_anomaly
 from .auth_model import AUTH_TYPES, analyze_authentication
 from .classifier import classify
+from .hybrid import assess
 
 # ============================================================
 # DATABASE CONFIGURATION
@@ -260,7 +261,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="SentinelAI",
-    version="0.4.0",
+    version="0.5.0",
     lifespan=lifespan
 )
 
@@ -321,6 +322,8 @@ def serialize_investigation(
 ):
     is_authentication = e.type in AUTH_TYPES
     failure_count = recent_failure_count(e, db) if is_authentication else 0
+    anomaly = analyze_anomaly(e.type, e.failed_logins, failure_count)
+    classification = classify(e.type, e.failed_logins, failure_count)
     return {
         "id": i.id,
         "event_id": i.event_id,
@@ -340,8 +343,9 @@ def serialize_investigation(
             "not a calibrated probability."
         ),
         "authentication_analysis": analyze_authentication(e.type, e.failed_logins),
-        "anomaly_analysis": analyze_anomaly(e.type, e.failed_logins, failure_count),
-        "threat_classification": classify(e.type, e.failed_logins, failure_count),
+        "anomaly_analysis": anomaly,
+        "threat_classification": classification,
+        "hybrid_risk": assess(i.risk_score, anomaly, classification),
         "created_at": i.created_at,
     }
 

@@ -2,7 +2,7 @@
 
 A local-first security investigation system with a FastAPI backend, deterministic risk scoring, persistent investigation reports, and a React dashboard.
 
-**Status · v0.4.0 prototype in active development.** The demo uses synthetic security events.
+**Status · v0.5.0 prototype in active development.** The demo uses synthetic security events.
 
 ## Run the backend
 
@@ -132,10 +132,34 @@ New and existing authentication reports show the selected model, score,
 threshold, and label. Rule-based severity and analyst recommendations still
 come from the rule engine. Other event types omit this classification.
 
+## Evaluate hybrid risk and explainability
+
+From `backend`, run `python -m app.evaluate_hybrid`. The evaluator tunes
+weights and review thresholds for F1 on 2,000 synthetic events from seed
+27182. It then scores a separate 2,000-event stream from seed 16180.
+Neither seed trains the underlying models. The combined score uses
+10% rule points, 10% Isolation Forest score, and 80% supervised classifier
+score, all on a 0–100 scale. The review threshold is 82.
+
+| Strategy | Precision | Recall | F1 |
+| --- | ---: | ---: | ---: |
+| Rules only | 100.0% | 44.9% | 62.0% |
+| ML only | 80.3% | 53.5% | 64.2% |
+| Hybrid | 96.2% | 51.0% | 66.7% |
+
+Authentication reports show the point contribution from each signal and
+exact two-feature interventional SHAP values for the classifier score.
+The SHAP baseline averages a sample of training events. Contributions
+explain how the classifier score changes relative to that baseline.
+Reports highlight disagreements and scores within five points of the
+review threshold. Inputs beyond the observed training range require
+analyst review and receive no hybrid score. Other event types use the
+rules-only assessment. Existing rule severity and recommendations remain
+the basis for the investigation workflow.
+
 ## Roadmap
 
-The next milestone is hybrid scoring and explainability. Later milestones
-cover an investigation copilot, retrieval, streaming, deployment, and
-portfolio preparation.
+The next milestone is the investigation copilot. Later milestones cover
+retrieval, streaming, deployment, and portfolio preparation.
 
 **Safety:** All identities and events are synthetic. Recommendations never automatically block accounts or IPs.

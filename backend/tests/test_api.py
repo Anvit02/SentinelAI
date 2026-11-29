@@ -14,6 +14,7 @@ def test_end_to_end():
         assert critical.json()['authentication_analysis'] is None
         assert critical.json()['anomaly_analysis'] is None
         assert critical.json()['threat_classification'] is None
+        assert critical.json()['hybrid_risk']['mode'] == 'rules_only'
         new = client.post('/api/events', json={'user':'tester@example.test','type':'failed_login','ip':'192.0.2.10','country':'US'})
         assert new.status_code == 201
         event_id = new.json()['id']
@@ -35,10 +36,27 @@ def test_end_to_end():
         assert classification['label'] == 'routine'
         assert 0 <= classification['score'] < classification['threshold']
         assert saved.json()['threat_classification'] == classification
+        assert saved.json()['hybrid_risk'] == report.json()['hybrid_risk']
+        assert report.json()['hybrid_risk']['decision'] == 'below_threshold'
         suspicious_event = client.get('/api/events/evt-002').json()
         suspicious = client.post('/api/investigations/' + suspicious_event['id']).json()
         assert suspicious['threat_classification']['label'] == 'suspicious'
         assert suspicious['risk_score'] == 55
+        risk = suspicious['hybrid_risk']
+        assert risk['decision'] == 'flagged'
+        assert abs(sum(risk['component_points'].values()) - risk['score']) <= 0.02
+        explanation = risk['classifier_explanation']
+        reconstructed = explanation['baseline'] + sum(explanation['contributions'].values())
+        assert abs(reconstructed - suspicious['threat_classification']['score']) < 0.0001
+        outlier = client.post('/api/events', json={
+            'user': 'outlier@example.test', 'type': 'failed_login',
+            'ip': '192.0.2.11', 'country': 'US', 'failed_logins': 1000,
+        }).json()
+        abstained = client.post('/api/investigations/' + outlier['id']).json()['hybrid_risk']
+        assert abstained['decision'] == 'review_required'
+        assert abstained['out_of_distribution'] is True
+        assert abstained['score'] is None
+        assert abstained['classifier_explanation'] is None
         assert client.post('/api/investigations/' + event_id).json()['id'] == report.json()['id']
         assert client.patch('/api/investigations/' + critical.json()['id'], json={'status':'resolved'}).json()['status'] == 'resolved'
         assert client.get('/api/stats').json()['investigations'] >= 2
