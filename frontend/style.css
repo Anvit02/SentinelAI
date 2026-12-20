@@ -78,3 +78,24 @@ button.nav:hover {
 .contributionTrack > .negative {
   background: #5fe4bb;
 }
+
+.copilotPanel {
+  padding: 20px 25px;
+}
+
+.copilotControls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.copilotControls input {
+  flex: 1 1 15rem;
+  background: #0e1624;
+  border: 1px solid #405775;
+  border-radius: 6px;
+  color: inherit;
+  padding: 8px;
+}

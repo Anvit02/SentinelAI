@@ -1,5 +1,6 @@
 
 import React, { useEffect, useState, useCallback } from "react";
+import Copilot from "./Copilot.jsx";
 import { createRoot } from "react-dom/client";
 
 import {
@@ -517,7 +518,7 @@ function App() {
 
         <div className="sideBottom">
 
-          PROTOTYPE v0.5
+          PROTOTYPE v0.6
 
           <br />
 
@@ -978,6 +979,8 @@ function App() {
                   {/* ----------------------------------------
                       REPORT DETAILS
                   ---------------------------------------- */}
+
+                  <Copilot key={report.id} investigationId={report.id} request={getJSON} />
 
                   {report.hybrid_risk && (
                     <section className="reportTop" aria-label="Hybrid risk assessment">

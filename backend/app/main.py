@@ -1,7 +1,7 @@
 
 import os
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 from uuid import uuid4
 
@@ -26,10 +26,12 @@ from sqlalchemy.orm import (
     sessionmaker,
     Session,
 )
+from sqlalchemy.exc import IntegrityError
 
 from .anomaly_model import HISTORY_WINDOW, analyze_anomaly
 from .auth_model import AUTH_TYPES, analyze_authentication
 from .classifier import classify
+from .copilot import Decision, Question, ask, provider_enabled, provider_name
 from .hybrid import assess
 
 # ============================================================
@@ -123,6 +125,15 @@ class Investigation(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True)
     )
+
+
+class ActionDecision(Base):
+    __tablename__ = "investigation_action_decisions"
+
+    investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id"), primary_key=True)
+    action_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    decision: Mapped[str] = mapped_column(String(10))
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 # ============================================================
@@ -261,7 +272,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="SentinelAI",
-    version="0.5.0",
+    version="0.6.0",
     lifespan=lifespan
 )
 
@@ -673,6 +684,88 @@ def get_investigation(
         )
 
     return serialize_investigation(i, e, db)
+
+
+def copilot_case(investigation_id: str, db: Session):
+    investigation = db.get(Investigation, investigation_id)
+    event = db.get(Event, investigation.event_id) if investigation else None
+    if investigation is None or event is None:
+        raise HTTPException(status_code=404, detail="Investigation or associated event not found")
+    return investigation, event
+
+
+@app.get("/api/investigations/{investigation_id}/copilot")
+def copilot_state(investigation_id: str, db: Session = Depends(get_db)):
+    investigation, _ = copilot_case(investigation_id, db)
+    decisions = db.scalars(
+        select(ActionDecision).where(ActionDecision.investigation_id == investigation_id)
+    )
+    return {
+        "actions": investigation.recommended_actions,
+        "decisions": {row.action_index: row.decision for row in decisions},
+        "provider_enabled": provider_enabled(),
+        "provider": provider_name(),
+    }
+
+
+@app.post("/api/investigations/{investigation_id}/copilot")
+def ask_copilot(investigation_id: str, payload: Question, db: Session = Depends(get_db)):
+    investigation, event = copilot_case(investigation_id, db)
+    timestamp = event.occurred_at
+    related = db.scalars(
+        select(Event.type).where(
+            Event.user == event.user, Event.id != event.id,
+            Event.occurred_at >= timestamp - timedelta(minutes=30),
+            Event.occurred_at <= timestamp,
+        ).order_by(Event.occurred_at.desc(), Event.id).limit(10)
+    ).all()
+    severity = investigation.severity
+    evidence = {
+        "risk": f"The rule engine assigned {severity} severity at {investigation.risk_score}/100.",
+        "related": (
+            "Related event types from the previous 30 minutes, most recent first: "
+            + ", ".join(kind.replace("_", " ") for kind in related) + "."
+            if related else "No earlier events were found for this account in the previous 30 minutes."
+        ),
+    }
+    for index, signal in enumerate(investigation.evidence[:10]):
+        evidence[f"signal-{index}"] = f"{signal['signal']} added {signal['points']} rule points."
+
+    actions = investigation.recommended_actions
+    # Release the database connection before waiting for an optional model provider.
+    db.close()
+    reply, mode = ask(payload.question, evidence, actions)
+    return {
+        "answer": reply.answer,
+        "evidence": [evidence[item] for item in dict.fromkeys(reply.evidence_ids)],
+        "suggested_actions": [actions[index] for index in dict.fromkeys(reply.action_ids)],
+        "mode": mode,
+    }
+
+
+@app.post("/api/investigations/{investigation_id}/copilot/actions/{action_index}")
+def decide_action(investigation_id: str, action_index: int, payload: Decision, db: Session = Depends(get_db)):
+    investigation, _ = copilot_case(investigation_id, db)
+    if not 0 <= action_index < len(investigation.recommended_actions):
+        raise HTTPException(status_code=404, detail="Action not found")
+
+    key = (investigation_id, action_index)
+    existing = db.get(ActionDecision, key)
+    if existing is None:
+        db.add(ActionDecision(
+            investigation_id=investigation_id, action_index=action_index,
+            decision=payload.decision, decided_at=datetime.now(timezone.utc),
+        ))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            existing = db.get(ActionDecision, key)
+            if existing is None:
+                raise
+    if existing is not None and existing.decision != payload.decision:
+        raise HTTPException(status_code=409, detail="An analyst decision was already recorded")
+    return {"action_index": action_index, "decision": payload.decision}
 
 
 # ============================================================
