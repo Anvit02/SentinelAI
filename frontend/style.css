@@ -99,3 +99,8 @@ button.nav:hover {
   color: inherit;
   padding: 8px;
 }
+
+.knowledgeSources a {
+  color: #5fe4bb;
+  text-underline-offset: 3px;
+}

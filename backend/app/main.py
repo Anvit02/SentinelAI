@@ -31,7 +31,8 @@ from sqlalchemy.exc import IntegrityError
 from .anomaly_model import HISTORY_WINDOW, analyze_anomaly
 from .auth_model import AUTH_TYPES, analyze_authentication
 from .classifier import classify
-from .copilot import Decision, Question, ask, provider_enabled, provider_name
+from .copilot import Decision, Question, ask, ask_knowledge, blocked_request, provider_enabled, provider_name
+from .knowledge import knowledge_query
 from .hybrid import assess
 
 # ============================================================
@@ -272,7 +273,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="SentinelAI",
-    version="0.6.0",
+    version="0.7.0",
     lifespan=lifespan
 )
 
@@ -711,6 +712,10 @@ def copilot_state(investigation_id: str, db: Session = Depends(get_db)):
 @app.post("/api/investigations/{investigation_id}/copilot")
 def ask_copilot(investigation_id: str, payload: Question, db: Session = Depends(get_db)):
     investigation, event = copilot_case(investigation_id, db)
+    query = knowledge_query(payload.question, event.type)
+    if query and not blocked_request(payload.question):
+        db.close()
+        return ask_knowledge(payload.question, query)
     timestamp = event.occurred_at
     related = db.scalars(
         select(Event.type).where(
@@ -739,6 +744,8 @@ def ask_copilot(investigation_id: str, payload: Question, db: Session = Depends(
         "answer": reply.answer,
         "evidence": [evidence[item] for item in dict.fromkeys(reply.evidence_ids)],
         "suggested_actions": [actions[index] for index in dict.fromkeys(reply.action_ids)],
+        "sources": [],
+        "retrieval_mode": "not_requested",
         "mode": mode,
     }
 

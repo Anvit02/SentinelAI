@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 import httpx
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from .knowledge import retrieve
 
 
 class Question(BaseModel):
@@ -94,10 +95,14 @@ def local_reply(question: str, evidence: dict[str, str], actions: list[str]) -> 
 
 
 def generate_reply(provider: str, context: str) -> Reply:
+    case = json.loads(context)
+    knowledge_request = case.get("knowledge", False)
     if provider == "docker":
-        case = json.loads(context)
         evidence, actions = case["evidence"], case["actions"]
-        plan = local_reply(case["question"], evidence, actions)
+        plan = (
+            Reply(answer="Reference guidance", evidence_ids=[], action_ids=[])
+            if knowledge_request else local_reply(case["question"], evidence, actions)
+        )
         scoped = {ref: evidence[ref] for ref in plan.evidence_ids}
         # The application determines recommendation eligibility. The model
         # can synthesize a response using the facts in the selected scope.
@@ -118,6 +123,13 @@ def generate_reply(provider: str, context: str) -> Reply:
                         "If the question is unsupported, say that the case does not answer it "
                         "and return an empty evidence_ids array. Return a JSON object with "
                         "answer (plain text) and evidence_ids (keys of the facts you used)."
+                        + (" These are reference excerpts, not evidence that the investigated "
+                           "event involved a technique. Cite the exact source keys for every "
+                           "reference claim. A Technique section describes adversary behavior. "
+                           "An Analyst review section describes defensive actions by investigators. "
+                           "Never attribute analyst activities to an adversary or describe "
+                           "analyst activity as part of an attack. Keep those roles distinct."
+                           if knowledge_request else "")
                     )},
                     {"role": "user", "content": json.dumps(model_context)},
                 ],
@@ -150,7 +162,11 @@ def generate_reply(provider: str, context: str) -> Reply:
             json={
                 "model": model,
                 "store": False,
-                "instructions": INSTRUCTIONS,
+                "instructions": INSTRUCTIONS + (
+                    " These are reference excerpts, not evidence of a technique in the case. "
+                    "Cite exact source keys and return an empty action_ids array."
+                    if knowledge_request else ""
+                ),
                 "input": context,
                 "max_output_tokens": 800,
                 "text": {"format": {
@@ -186,3 +202,45 @@ def ask(question: str, evidence: dict[str, str], actions: list[str]) -> tuple[Re
         return reply, "generative"
     except (httpx.HTTPError, ValidationError, ValueError, KeyError, TypeError, AttributeError, IndexError):
         return local_reply(question, evidence, actions), "local_fallback"
+
+
+def ask_knowledge(question: str, query: str) -> dict:
+    if blocked_request(question):
+        return {"answer": "I can only help review defensive security evidence.", "evidence": [],
+                "suggested_actions": [], "sources": [], "retrieval_mode": "not_requested", "mode": "local"}
+    result = retrieve(query)
+    sources = result["sources"]
+    if not sources:
+        return {"answer": "The curated security knowledge base has no matching reference for this question.",
+                "evidence": [], "suggested_actions": [], "sources": [], "retrieval_mode": result["mode"], "mode": "local"}
+
+    # Give the generator a single kind of reference context when the question
+    # clearly asks for a technique definition or a defensive review procedure.
+    normalized = question.casefold()
+    if re.search(r"\b(how|steps|detect|mitigation|review|investigate)\b", normalized):
+        relevant = [source for source in sources if source["heading"] == "Analyst review"]
+    elif re.search(r"\b(what is|what are|which technique|techniques relate)\b", normalized):
+        relevant = [source for source in sources if source["heading"] in {"Technique", "Guidance"}]
+    else:
+        relevant = sources
+    sources = relevant or sources
+
+    evidence = {source["id"]: f"{source['title']} — {source['heading']}: {source['text']}" for source in sources}
+    provider = provider_name()
+    try:
+        if provider == "none":
+            raise ValueError("No generative provider")
+        reply = generate_reply(provider, json.dumps({
+            "question": question, "evidence": evidence, "actions": [], "knowledge": True,
+        }))
+        cited = set(reply.evidence_ids)
+        if not cited or not cited <= evidence.keys() or reply.action_ids:
+            raise ValueError("Invalid reference citation")
+        answer = reply.answer
+        sources = [source for source in sources if source["id"] in cited]
+        mode = "generative"
+    except (httpx.HTTPError, ValidationError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        answer = " ".join(source["text"] for source in sources)
+        mode = "local_fallback" if provider != "none" else "local"
+    return {"answer": answer, "evidence": [], "suggested_actions": [], "sources": sources,
+            "retrieval_mode": result["mode"], "mode": mode}

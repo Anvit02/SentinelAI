@@ -518,7 +518,7 @@ function App() {
 
         <div className="sideBottom">
 
-          PROTOTYPE v0.6
+          PROTOTYPE v0.7
 
           <br />
 

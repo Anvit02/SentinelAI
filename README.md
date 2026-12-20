@@ -2,7 +2,7 @@
 
 A local-first security investigation system with a FastAPI backend, deterministic risk scoring, persistent investigation reports, and a React dashboard.
 
-**Status · v0.6.0 prototype in active development.** The demo uses synthetic security events.
+**Status · v0.7.0 prototype in active development.** The demo uses synthetic security events.
 
 ## Run the backend
 
@@ -198,9 +198,44 @@ and the instruction override was handled by the local request guard.
 The result is a small synthetic evaluation, with broader answer quality
 and operational use still requiring evaluation.
 
+## Security knowledge base and RAG
+
+The copilot can answer reference questions using curated summaries of eight
+official MITRE ATT&CK and NIST publications. Each document is split into
+short technique or guidance and analyst-review sections, with the original
+reference URL stored alongside the text. The dashboard has a MITRE ATT&CK
+question shortcut and displays cited passages with clickable source links.
+
+Docker Model Runner provides Nomic Embed Text v1.5 embeddings. Install the
+embedding model once:
+
+```bash
+docker model pull ai/nomic-embed-text-v1.5:137M-F16
+```
+
+SentinelAI creates an ignored SQLite vector index at
+`backend/knowledge_vectors.db`. It caches normalized embeddings using a
+fingerprint of the corpus and model and searches them with cosine similarity.
+Known topics constrain the candidate references. For other queries, only
+semantic matches above 0.65 are returned. If embeddings are unavailable,
+explicit topic matches remain available with a topic-lookup label.
+The copilot uses retrieved material as reference guidance and validates
+citation IDs. Investigation records and analyst decisions remain separate
+from the reference index.
+
+From `backend`, run `python -m app.evaluate_knowledge --live`. This measures
+top-one retrieval accuracy and mean reciprocal rank across nine positive
+queries, rejection of two unrelated queries, and citation and answer checks
+for three reference questions and one unsupported question.
+The corpus is a small, curated prototype rather than a full ATT&CK index.
+The tested Nomic and Qwen configuration retrieved the expected top source
+for all nine positive queries (top-one accuracy and mean reciprocal rank
+both 1.00), returned no sources on both unrelated queries, and passed all
+four answer checks. These results apply to the documented synthetic fixtures.
+
 ## Roadmap
 
-The next milestone is retrieval with source attribution. Later milestones
-cover streaming, deployment, and portfolio preparation.
+The next milestone is real-time processing and dashboard expansion. Later
+milestones cover deployment and portfolio preparation.
 
 **Safety:** All identities and events are synthetic. Recommendations never automatically block accounts or IPs.

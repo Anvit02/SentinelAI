@@ -1,0 +1,82 @@
+[
+  {
+    "id": "T1110",
+    "title": "MITRE ATT&CK T1110 — Brute Force",
+    "url": "https://attack.mitre.org/techniques/T1110/",
+    "aliases": ["brute force", "password guessing", "authentication failures", "failed login", "login attempts", "repeated sign-in"],
+    "sections": [
+      {"heading": "Technique", "text": "Repeated attempts to discover an account secret are a credential-access pattern. A large number of unsuccessful sign-ins may suggest guessing, but can also result from ordinary user errors."},
+      {"heading": "Analyst review", "text": "Compare the pace and distribution of failed attempts, whether a successful sign-in followed, and the affected account's usual behavior. Treat an alert as a hypothesis requiring evidence."}
+    ]
+  },
+  {
+    "id": "T1110.003",
+    "title": "MITRE ATT&CK T1110.003 — Password Spraying",
+    "url": "https://attack.mitre.org/techniques/T1110/003/",
+    "aliases": ["password spraying", "password spray", "many accounts", "multiple accounts", "across accounts", "one password"],
+    "sections": [
+      {"heading": "Technique", "text": "Spraying spreads credential guesses over numerous identities, frequently using very few candidate secrets. A single account may therefore have relatively few failures."},
+      {"heading": "Analyst review", "text": "Correlate sign-in failures across different identities and shared infrastructure over time. Review whether any affected identity subsequently authenticated successfully."}
+    ]
+  },
+  {
+    "id": "T1110.004",
+    "title": "MITRE ATT&CK T1110.004 — Credential Stuffing",
+    "url": "https://attack.mitre.org/techniques/T1110/004/",
+    "aliases": ["credential stuffing", "leaked credentials", "breached credentials", "password reuse", "credential reuse", "breach dumps"],
+    "sections": [
+      {"heading": "Technique", "text": "Credential stuffing attempts to reuse previously exposed login pairs on other systems. It exploits people who use the same secret in different services."},
+      {"heading": "Analyst review", "text": "Look for unexpected bursts of authentication failures and affected identities. A password-reuse pattern needs corroboration before identifying the activity as credential stuffing."}
+    ]
+  },
+  {
+    "id": "T1078",
+    "title": "MITRE ATT&CK T1078 — Valid Accounts",
+    "url": "https://attack.mitre.org/techniques/T1078/",
+    "aliases": ["valid accounts", "compromised account", "impossible travel", "unusual location", "account abuse", "anomalous sign-in", "normal login"],
+    "sections": [
+      {"heading": "Technique", "text": "An intruder may misuse an existing identity to access resources through ordinary authentication. Legitimate-looking credentials therefore do not establish that activity is benign."},
+      {"heading": "Analyst review", "text": "Compare unusual login locations, account permissions, prior activity, and authorized business needs. Location anomalies are investigative leads and may have benign explanations."}
+    ]
+  },
+  {
+    "id": "T1528",
+    "title": "MITRE ATT&CK T1528 — Steal Application Access Token",
+    "url": "https://attack.mitre.org/techniques/T1528/",
+    "aliases": ["access token", "token theft", "token creation", "stolen token", "oauth", "api token"],
+    "sections": [
+      {"heading": "Technique", "text": "An exposed application bearer credential can let an unauthorized party exercise granted permissions on a service. Token access may outlast the original interactive session."},
+      {"heading": "Analyst review", "text": "Review token issuance, permitted scopes, and subsequent API activity. Verify the intended application owner and seek analyst approval for any proposed containment."}
+    ]
+  },
+  {
+    "id": "T1098",
+    "title": "MITRE ATT&CK T1098 — Account Manipulation",
+    "url": "https://attack.mitre.org/techniques/T1098/",
+    "aliases": ["account manipulation", "permission change", "privilege escalation", "account permissions", "credential change"],
+    "sections": [
+      {"heading": "Technique", "text": "Changes to an identity's authentication settings or access rights can preserve a foothold or increase access after compromise."},
+      {"heading": "Analyst review", "text": "Inspect identity audit records and the authorization for changes. Distinguish approved administrative work from unexplained modifications."}
+    ]
+  },
+  {
+    "id": "T1098.003",
+    "title": "MITRE ATT&CK T1098.003 — Additional Cloud Roles",
+    "url": "https://attack.mitre.org/techniques/T1098/003/",
+    "aliases": ["cloud roles", "iam role", "cloud permissions", "cloud administrator", "additional cloud roles"],
+    "sections": [
+      {"heading": "Technique", "text": "Assigning additional cloud privileges to an identity can broaden unauthorized access or help maintain access within a tenant."},
+      {"heading": "Analyst review", "text": "Review cloud identity audit records and role assignments, including the actor, target, timing, and approval history. Validate the intended scope of any new privileges."}
+    ]
+  },
+  {
+    "id": "NIST-SP800-61R3",
+    "title": "NIST SP 800-61 Rev. 3 — Incident Response",
+    "url": "https://csrc.nist.gov/pubs/sp/800/61/r3/final",
+    "aliases": ["incident response", "incident management", "incident handling", "containment", "recovery", "response workflow"],
+    "sections": [
+      {"heading": "Guidance", "text": "NIST's incident response recommendations relate incident preparation, detection, response, and recovery to the Cybersecurity Framework 2.0. Organizations should integrate response planning into their security risk management."},
+      {"heading": "Analyst review", "text": "Document investigation findings, assess impact, prioritize response decisions, and coordinate recovery with the appropriate stakeholders."}
+    ]
+  }
+]
