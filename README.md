@@ -2,7 +2,7 @@
 
 A local-first security investigation system with a FastAPI backend, deterministic risk scoring, persistent investigation reports, and a React dashboard.
 
-**Status · v0.7.0 prototype in active development.** The demo uses synthetic security events.
+**Status · v0.8.0 prototype in active development.** The demo uses synthetic security events.
 
 ## Run the backend
 
@@ -98,8 +98,8 @@ Authentication investigation reports show the model's result alongside the
 rule score. The model reads the retry count and learns from synthetic labels.
 Its score describes patterns in the generator and has no established
 calibration on operational logs. The existing rules still determine report
-severity and recommendations. Report reads compute the supplemental analysis
-from the event, so existing reports work without a database migration.
+severity and recommendations. Reports created before v0.8 compute supplemental analysis from the event.
+Newly ingested events retain the analysis calculated at ingestion.
 
 ## Evaluate supervised threat classification
 
@@ -233,9 +233,34 @@ for all nine positive queries (top-one accuracy and mean reciprocal rank
 both 1.00), returned no sources on both unrelated queries, and passed all
 four answer checks. These results apply to the documented synthetic fixtures.
 
+## Live monitoring and dashboard analytics
+
+Select **Start Simulator** on the Security Overview to generate synthetic
+telemetry continuously at five-second intervals. Stop the simulator at any
+time. It is paused by default, and the synthetic events persist in the
+configured database.
+
+Each event submitted through `POST /api/events` is scored on ingestion. The
+backend calculates the rule assessment and applicable ML features and scores,
+then stores the assessment alongside the event. High or critical rule scores,
+hybrid review flags, and out-of-distribution review requirements automatically
+create investigations awaiting analyst review. Reopening those events reuses
+the saved investigation. Earlier seeded or legacy events have no live-scoring
+snapshot and remain manually investigable.
+
+The WebSocket connection at `/ws/events` notifies the dashboard of changes
+in stored event and alert counts, investigation status, and simulator state.
+The dashboard refreshes its data automatically and reconnects if disconnected.
+Use the 6-, 24-, or 72-hour chart to inspect hourly event counts, alerts, and
+mean rule risk for scored events. The user behavior table ranks accounts by
+alerts and failed attempts. Select an account to filter the event stream.
+Search by event ID, account, or IP, filter by event type or automatic alerts,
+and choose a page size to browse stored events. Open an investigation and
+choose **Export Report (JSON)** to download its report, event, and analyst
+decisions.
+
 ## Roadmap
 
-The next milestone is real-time processing and dashboard expansion. Later
-milestones cover deployment and portfolio preparation.
+The next milestones cover deployment and portfolio preparation.
 
 **Safety:** All identities and events are synthetic. Recommendations never automatically block accounts or IPs.

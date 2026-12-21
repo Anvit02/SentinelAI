@@ -104,3 +104,123 @@ button.nav:hover {
   color: #5fe4bb;
   text-underline-offset: 3px;
 }
+
+.analyticsGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.chartPanel {
+  padding: 16px 20px;
+}
+
+.chartLegend, .feedControls, .liveControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.chartLegend {
+  font-size: 12px;
+  color: #afbed0;
+}
+
+.chartLegend span::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  background: #416b8c;
+  margin-right: 6px;
+}
+
+.chartLegend span:last-child::before {
+  background: #ffad76;
+}
+
+.hourChart {
+  display: flex;
+  align-items: stretch;
+  height: 115px;
+  gap: 3px;
+  overflow-x: auto;
+  margin: 14px 0;
+  border-bottom: 1px solid #405775;
+}
+
+button.hourBar {
+  flex: 1 0 8px;
+  padding: 2px;
+  background: transparent;
+  border: 1px solid transparent;
+  align-items: end;
+}
+
+button.hourBar[aria-pressed="true"] {
+  border-color: #5fe4bb;
+}
+
+.eventBar, .alertBar {
+  display: block;
+  width: 100%;
+  background: #416b8c;
+}
+
+.eventBar {
+  position: relative;
+}
+
+.alertBar {
+  position: absolute;
+  bottom: 0;
+  background: #ffad76;
+}
+
+.feedControls {
+  padding: 12px 20px;
+  color: #afbed0;
+  font-size: 12px;
+}
+
+.feedControls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.feedControls input:not([type="checkbox"]) {
+  border: 1px solid #405775;
+  background: #0e1624;
+  color: inherit;
+  padding: 8px;
+  border-radius: 6px;
+}
+
+.accountFilter {
+  background: transparent;
+  border: 0;
+  text-decoration: underline;
+}
+
+.exportLink {
+  color: #8ff5d1;
+  font-size: 13px;
+  border: 1px solid #286c60;
+  padding: 9px 12px;
+  border-radius: 6px;
+}
+
+@media (max-width: 1050px) {
+  .analyticsGrid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 900px) {
+  .shell { flex-direction: column; }
+  aside { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: 100%; padding: 12px 15px; }
+  .brand { margin: 0 16px 0 0; }
+  .sideLabel, .sideBottom { display: none; }
+  button.nav { width: auto; margin: 0; }
+  main { min-width: 0; }
+}

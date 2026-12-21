@@ -1,5 +1,6 @@
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
+import LiveOverview from "./LiveOverview.jsx";
 import Copilot from "./Copilot.jsx";
 import { createRoot } from "react-dom/client";
 
@@ -113,6 +114,19 @@ function App() {
   const [loading, setLoading] = useState(true);
 
   const [refreshing, setRefreshing] = useState(false);
+  const [search, setSearch] = useState("");
+  const [eventType, setEventType] = useState("");
+  const [alertsOnly, setAlertsOnly] = useState(false);
+  const [eventPage, setEventPage] = useState(1);
+  const [eventTotal, setEventTotal] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
+  const [hours, setHours] = useState(24);
+  const [analytics, setAnalytics] = useState(null);
+  const [simulation, setSimulation] = useState({running: false, generated: 0});
+  const [simulationPending, setSimulationPending] = useState(false);
+  const [connection, setConnection] = useState("Connecting");
+  const requestSequence = useRef(0);
+  const reloadRef = useRef(null);
 
 
   // ==========================================================
@@ -159,90 +173,93 @@ function App() {
   // ==========================================================
 
   const loadDashboard = useCallback(async () => {
-
-    const [
-      eventData,
-      investigationData,
-      statsData,
-    ] = await Promise.all([
-
-      getJSON("/api/events"),
-
-      getJSON("/api/investigations"),
-
+    const sequence = ++requestSequence.current;
+    const params = new URLSearchParams({
+      search, event_type: eventType, alerts_only: String(alertsOnly),
+      page: String(eventPage), page_size: String(pageSize),
+    });
+    const [eventData, investigationData, statsData, analyticsData, simulationData] = await Promise.all([
+      getJSON("/api/event-feed?" + params),
+      getJSON("/api/investigation-feed"),
       getJSON("/api/stats"),
-
+      getJSON("/api/dashboard/analytics?hours=" + hours),
+      getJSON("/api/simulator"),
     ]);
-
-    setEvents(eventData);
-
+    if (sequence !== requestSequence.current) return;
+    setEvents(eventData.items);
+    setEventTotal(eventData.total);
+    const lastPage = Math.max(1, Math.ceil(eventData.total / pageSize));
+    if (eventPage > lastPage) setEventPage(lastPage);
     setInvestigations(investigationData);
-
     setStats(statsData);
-
-  }, [getJSON]);
-
-
-  // ==========================================================
-  // INITIAL DATA LOADING
-  // ==========================================================
+    setAnalytics(analyticsData);
+    setSimulation(simulationData);
+  }, [getJSON, search, eventType, alertsOnly, eventPage, pageSize, hours]);
+  reloadRef.current = loadDashboard;
 
   useEffect(() => {
-
     let active = true;
-
-    async function initialize() {
-
-      try {
-
-        const [
-          eventData,
-          investigationData,
-          statsData,
-        ] = await Promise.all([
-
-          getJSON("/api/events"),
-
-          getJSON("/api/investigations"),
-
-          getJSON("/api/stats"),
-
-        ]);
-
-        if (!active) return;
-
-        setEvents(eventData);
-
-        setInvestigations(investigationData);
-
-        setStats(statsData);
-
-        setError("");
-
-      } catch (err) {
-
-        if (active) {
-          setError(err.message);
-        }
-
-      } finally {
-
-        if (active) {
-          setLoading(false);
-        }
-
-      }
-
-    }
-
-    initialize();
-
+    loadDashboard().then(() => {
+      if (active) setError("");
+    }).catch(err => {
+      if (active) setError(err.message);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
     return () => {
       active = false;
+      requestSequence.current += 1;
     };
+  }, [loadDashboard]);
 
-  }, [getJSON]);
+  useEffect(() => {
+    let active = true;
+    let socket;
+    let retry;
+    function connect() {
+      const url = new URL(API + "/ws/events", window.location.href);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      socket = new WebSocket(url);
+      socket.onopen = () => { if (active) { setConnection("Live"); setError(""); } };
+      socket.onmessage = () => {
+        if (active) reloadRef.current().catch(err => { if (active) setError(err.message); });
+      };
+      socket.onerror = () => { if (active) setConnection("Reconnecting"); };
+      socket.onclose = () => {
+        if (active) {
+          setConnection("Reconnecting");
+          retry = setTimeout(connect, 3000);
+        }
+      };
+    }
+    connect();
+    return () => {
+      active = false;
+      clearTimeout(retry);
+      socket?.close();
+    };
+  }, []);
 
+  async function toggleSimulation() {
+    if (simulationPending || simulation.stopping) return;
+    setSimulationPending(true);
+    setError("");
+    try {
+      setSimulation(await getJSON("/api/simulator/" + (simulation.running ? "stop" : "start"), {method: "POST"}));
+      await loadDashboard();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSimulationPending(false);
+    }
+  }
+
+  function filterUser(user) {
+    setSearch(user);
+    setEventType("");
+    setAlertsOnly(false);
+    setEventPage(1);
+  }
 
   // ==========================================================
   // REFRESH DATA
@@ -329,7 +346,7 @@ function App() {
 
     try {
 
-      const data = await getJSON("/api/investigations");
+      const data = await getJSON("/api/investigation-feed");
 
       setInvestigations(data);
 
@@ -518,7 +535,7 @@ function App() {
 
         <div className="sideBottom">
 
-          PROTOTYPE v0.7
+          PROTOTYPE v0.8
 
           <br />
 
@@ -601,7 +618,7 @@ function App() {
 
               <span className="dot" />
 
-              Local simulation
+              {connection}
 
             </div>
 
@@ -714,6 +731,18 @@ function App() {
             </div>
 
 
+            <section className="sectionHead liveControls" aria-label="Synthetic simulator">
+              <div>
+                <h2>Live telemetry simulator</h2>
+                <p>{simulation.running ? "Generating synthetic events" : simulation.stopping ? "Stopping" : "Simulator paused"} · {simulation.generated} generated · {stats.alerts ?? 0} automatic alerts</p>
+                {simulation.error && <p role="alert">{simulation.error}</p>}
+              </div>
+              <button type="button" disabled={simulationPending || simulation.stopping} onClick={toggleSimulation}>
+                {simulation.running ? "Stop Simulator" : "Start Simulator"}
+              </button>
+            </section>
+            <LiveOverview analytics={analytics} hours={hours} onHours={setHours} onUser={filterUser} />
+
             {/* ==============================================
                 SECURITY EVENT STREAM
             ============================================== */}
@@ -740,6 +769,15 @@ function App() {
               </div>
 
 
+              <div className="feedControls">
+                <label>Search events <input aria-label="Search events" value={search} onChange={e => {setSearch(e.target.value); setEventPage(1);}} placeholder="Event ID, account or IP" /></label>
+                <label>Event type <select aria-label="Event type" value={eventType} onChange={e => {setEventType(e.target.value); setEventPage(1);}}>
+                  <option value="">All types</option>
+                  {["normal_login", "failed_login", "brute_force", "impossible_travel", "token_creation", "privilege_escalation"].map(type => <option key={type} value={type}>{formatText(type)}</option>)}
+                </select></label>
+                <label><input type="checkbox" checked={alertsOnly} onChange={e => {setAlertsOnly(e.target.checked); setEventPage(1);}} /> Alerts only</label>
+                <button type="button" onClick={() => {setSearch(""); setEventType(""); setAlertsOnly(false); setEventPage(1);}}>Clear Filters</button>
+              </div>
               <div className="tableWrap">
 
                 <table>
@@ -756,6 +794,7 @@ function App() {
 
                       <th>TYPE</th>
 
+                      <th>ASSESSMENT</th>
                       <th>ACTION</th>
 
                     </tr>
@@ -803,7 +842,13 @@ function App() {
 
 
                         <td>
-
+                          {event.assessment ? (
+                            <span className={"tag " + (event.assessment.alert ? "warn" : "safe")}>
+                              {event.assessment.alert ? "Automatic alert" : "Scored"} · {event.assessment.rule_score}/100
+                            </span>
+                          ) : <span>Awaiting live score</span>}
+                        </td>
+                        <td>
                           <button
                             type="button"
                             onClick={() => investigate(event)}
@@ -829,6 +874,14 @@ function App() {
               </div>
 
 
+              <div className="feedControls">
+                <button type="button" disabled={eventPage <= 1} onClick={() => setEventPage(value => value - 1)}>Previous</button>
+                <span>Page {eventPage} of {Math.max(1, Math.ceil(eventTotal / pageSize))} · {eventTotal} events</span>
+                <button type="button" disabled={eventPage * pageSize >= eventTotal} onClick={() => setEventPage(value => value + 1)}>Next</button>
+                <label>Rows <select aria-label="Events per page" value={pageSize} onChange={e => {setPageSize(Number(e.target.value)); setEventPage(1);}}>
+                  <option value={5}>5</option><option value={10}>10</option><option value={25}>25</option>
+                </select></label>
+              </div>
               {events.length === 0 && (
 
                 <div className="empty">
@@ -859,6 +912,7 @@ function App() {
                   </p>
 
                 </div>
+                {report && <a className="exportLink" href={API + "/api/investigations/" + encodeURIComponent(report.id) + "/export"} download>Export Report (JSON)</a>}
 
               </div>
 

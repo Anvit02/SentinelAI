@@ -89,14 +89,17 @@ def test_docker_model_reply_and_fallback(monkeypatch):
         calls.append(url)
         assert "Authorization" not in kwargs.get("headers", {})
         assert kwargs["json"]["model"] == "ai/qwen2.5:test"
+        context = json.loads(kwargs["json"]["messages"][-1]["content"])
+        assert context["actions"] == ["Review activity"]
         return httpx.Response(200, request=httpx.Request("POST", url), json={
             "choices": [{"finish_reason": "stop", "message": {"content": json.dumps(content)}}],
         })
 
     monkeypatch.setattr(copilot.httpx, "post", respond)
     assert copilot.provider_name() == "docker"
-    reply, mode = copilot.ask("Summarize risk", evidence, [])
+    reply, mode = copilot.ask("Summarize risk", evidence, ["Review activity"])
     assert mode == "generative" and reply.evidence_ids == ["risk"]
+    assert reply.action_ids == []
     assert calls == ["http://127.0.0.1:12434/engines/v1/chat/completions"]
     content["evidence_ids"] = ["invented"]
-    assert copilot.ask("Summarize risk", evidence, [])[1] == "local_fallback"
+    assert copilot.ask("Summarize risk", evidence, ["Review activity"])[1] == "local_fallback"

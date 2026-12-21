@@ -1,11 +1,17 @@
 
 import os
+import asyncio
+from collections import defaultdict
+from hashlib import sha256
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy import (
@@ -18,6 +24,7 @@ from sqlalchemy import (
     JSON,
     select,
     func,
+    or_,
 )
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -34,6 +41,7 @@ from .classifier import classify
 from .copilot import Decision, Question, ask, ask_knowledge, blocked_request, provider_enabled, provider_name
 from .knowledge import knowledge_query
 from .hybrid import assess
+from .live import simulator
 
 # ============================================================
 # DATABASE CONFIGURATION
@@ -135,6 +143,18 @@ class ActionDecision(Base):
     action_index: Mapped[int] = mapped_column(Integer, primary_key=True)
     decision: Mapped[str] = mapped_column(String(10))
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class EventAssessment(Base):
+    __tablename__ = "event_assessments"
+
+    event_id: Mapped[str] = mapped_column(ForeignKey("events.id"), primary_key=True)
+    rule_score: Mapped[int] = mapped_column(Integer)
+    severity: Mapped[str] = mapped_column(String(20))
+    alert: Mapped[bool] = mapped_column(Boolean, index=True)
+    analysis: Mapped[dict] = mapped_column(JSON)
+    evidence: Mapped[list] = mapped_column(JSON)
+    recommended_actions: Mapped[list] = mapped_column(JSON)
 
 
 # ============================================================
@@ -268,12 +288,15 @@ async def lifespan(app: FastAPI):
     with SessionLocal() as db:
         seed(db)
 
-    yield
+    try:
+        yield
+    finally:
+        await simulator.stop()
 
 
 app = FastAPI(
     title="SentinelAI",
-    version="0.7.0",
+    version="0.8.0",
     lifespan=lifespan
 )
 
@@ -332,10 +355,8 @@ def serialize_investigation(
     e: Event,
     db: Session,
 ):
-    is_authentication = e.type in AUTH_TYPES
-    failure_count = recent_failure_count(e, db) if is_authentication else 0
-    anomaly = analyze_anomaly(e.type, e.failed_logins, failure_count)
-    classification = classify(e.type, e.failed_logins, failure_count)
+    assessment = db.get(EventAssessment, e.id)
+    analysis = assessment.analysis if assessment is not None else compute_analysis(e, i.risk_score, db)
     return {
         "id": i.id,
         "event_id": i.event_id,
@@ -354,11 +375,20 @@ def serialize_investigation(
             "Deterministic prototype rules, "
             "not a calibrated probability."
         ),
+        **analysis,
+        "created_at": i.created_at,
+    }
+
+
+def compute_analysis(e: Event, score: int, db: Session) -> dict:
+    failure_count = recent_failure_count(e, db) if e.type in AUTH_TYPES else 0
+    anomaly = analyze_anomaly(e.type, e.failed_logins, failure_count)
+    classification = classify(e.type, e.failed_logins, failure_count)
+    return {
         "authentication_analysis": analyze_authentication(e.type, e.failed_logins),
         "anomaly_analysis": anomaly,
         "threat_classification": classification,
-        "hybrid_risk": assess(i.risk_score, anomaly, classification),
-        "created_at": i.created_at,
+        "hybrid_risk": assess(score, anomaly, classification),
     }
 
 
@@ -576,6 +606,18 @@ def ingest_event(
     )
 
     db.add(e)
+    db.flush()
+    score, severity, evidence, actions = detect(e, db)
+    analysis = compute_analysis(e, score, db)
+    alert = severity in {"high", "critical"} or analysis["hybrid_risk"].get("decision") in {
+        "flagged", "review_required",
+    }
+    db.add(EventAssessment(
+        event_id=e.id, rule_score=score, severity=severity, alert=alert, analysis=analysis,
+        evidence=evidence, recommended_actions=actions,
+    ))
+    if alert:
+        db.add(build_investigation(e, score, severity, evidence, actions))
     db.commit()
 
     return serialize_event(e)
@@ -614,11 +656,30 @@ def run_investigation(
         return serialize_investigation(existing, e, db)
 
     # Run the threat detection engine.
-    score, severity, evidence, actions = detect(e, db)
+    assessment = db.get(EventAssessment, event_id)
+    if assessment is None:
+        score, severity, evidence, actions = detect(e, db)
+    else:
+        score, severity = assessment.rule_score, assessment.severity
+        evidence, actions = assessment.evidence, assessment.recommended_actions
 
     # Save a new investigation.
-    i = Investigation(
-        id="inv-" + uuid4().hex[:12],
+    i = build_investigation(e, score, severity, evidence, actions)
+    report_id = i.id
+    db.add(i)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        i = db.get(Investigation, report_id)
+        if i is None:
+            raise
+    return serialize_investigation(i, e, db)
+
+
+def build_investigation(e: Event, score: int, severity: str, evidence: list, actions: list) -> Investigation:
+    return Investigation(
+        id="inv-" + sha256(e.id.encode()).hexdigest()[:24],
         event_id=e.id,
         risk_score=score,
         severity=severity,
@@ -628,10 +689,6 @@ def run_investigation(
         created_at=datetime.now(timezone.utc),
     )
 
-    db.add(i)
-    db.commit()
-
-    return serialize_investigation(i, e, db)
 
 
 @app.get("/api/investigations")
@@ -838,4 +895,170 @@ def stats(
         "events": events_count,
         "investigations": investigations_count,
         "critical_investigations": critical_count,
+        "alerts": db.scalar(select(func.count()).select_from(EventAssessment).where(EventAssessment.alert.is_(True))) or 0,
     }
+
+
+@app.get("/api/event-feed")
+def event_feed(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+    search: str = Query("", max_length=255),
+    event_type: str = Query("", max_length=60),
+    alerts_only: bool = False,
+    db: Session = Depends(get_db),
+):
+    statement = select(Event, EventAssessment).outerjoin(EventAssessment, EventAssessment.event_id == Event.id)
+    if search.strip():
+        term = search.strip()
+        statement = statement.where(or_(
+            Event.id.icontains(term, autoescape=True),
+            Event.user.icontains(term, autoescape=True),
+            Event.ip.icontains(term, autoescape=True),
+        ))
+    if event_type:
+        statement = statement.where(Event.type == event_type)
+    if alerts_only:
+        statement = statement.where(EventAssessment.alert.is_(True))
+    total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
+    rows = db.execute(
+        statement.order_by(Event.occurred_at.desc(), Event.id.desc()).offset((page - 1) * page_size).limit(page_size)
+    ).all()
+    return {
+        "items": [
+            {
+                **serialize_event(event),
+                "assessment": None if assessment is None else {
+                    "rule_score": assessment.rule_score,
+                    "severity": assessment.severity,
+                    "alert": assessment.alert,
+                    "hybrid_score": assessment.analysis["hybrid_risk"]["score"],
+                },
+            } for event, assessment in rows
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@app.get("/api/investigation-feed")
+def investigation_feed(db: Session = Depends(get_db)):
+    # The live overview only needs these columns, not full ML explanations.
+    rows = db.execute(
+        select(Investigation.id, Investigation.event_id, Investigation.severity,
+               Investigation.risk_score, Investigation.status)
+        .order_by(Investigation.created_at.desc(), Investigation.id.desc())
+    )
+    return [dict(row._mapping) for row in rows]
+
+
+@app.get("/api/dashboard/analytics")
+def analytics(hours: int = Query(24, ge=1, le=72), db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    end = now.replace(minute=0, second=0, microsecond=0)
+    start = end - timedelta(hours=hours - 1)
+    buckets = {
+        start + timedelta(hours=index): {"events": 0, "alerts": 0, "risk_total": 0, "scored": 0}
+        for index in range(hours)
+    }
+    users = defaultdict(lambda: {"events": 0, "failed_logins": 0, "alerts": 0})
+    rows = db.execute(
+        select(Event.occurred_at, Event.user, Event.failed_logins,
+               EventAssessment.rule_score, EventAssessment.alert)
+        .outerjoin(EventAssessment, EventAssessment.event_id == Event.id)
+        .where(Event.occurred_at >= start, Event.occurred_at <= now)
+    )
+    for occurred_at, user, failures, risk_score, alert in rows:
+        timestamp = occurred_at.replace(tzinfo=timezone.utc) if occurred_at.tzinfo is None else occurred_at.astimezone(timezone.utc)
+        bucket = buckets[timestamp.replace(minute=0, second=0, microsecond=0)]
+        bucket["events"] += 1
+        bucket["alerts"] += int(bool(alert))
+        users[user]["events"] += 1
+        users[user]["failed_logins"] += failures
+        users[user]["alerts"] += int(bool(alert))
+        if risk_score is not None:
+            bucket["risk_total"] += risk_score
+            bucket["scored"] += 1
+    top_users = sorted(users.items(), key=lambda item: (-item[1]["alerts"], -item[1]["failed_logins"], item[0]))[:10]
+    return {
+        "hours": hours,
+        "trend": [
+            {"hour": hour.isoformat(), "events": values["events"], "alerts": values["alerts"],
+             "average_rule_risk": round(values["risk_total"] / values["scored"], 1) if values["scored"] else None}
+            for hour, values in buckets.items()
+        ],
+        "users": [{"user": user, **values} for user, values in top_users],
+    }
+
+
+def ingest_simulated_event(event: dict):
+    with SessionLocal() as db:
+        ingest_event(EventInput.model_validate(event), db)
+
+
+@app.get("/api/simulator")
+def simulator_status():
+    return simulator.state()
+
+
+@app.post("/api/simulator/start")
+async def start_simulator():
+    return simulator.start(ingest_simulated_event)
+
+
+@app.post("/api/simulator/stop")
+async def stop_simulator():
+    return await simulator.stop()
+
+
+def live_revision():
+    with SessionLocal() as db:
+        counts = stats(db)
+        history = investigation_feed(db)
+    return {"counts": counts, "history": history, "simulator": simulator.state()}
+
+
+@app.websocket("/ws/events")
+async def live_events(socket: WebSocket):
+    origin = socket.headers.get("origin")
+    same_host = f"{'https' if socket.url.scheme == 'wss' else 'http'}://{socket.headers.get('host')}"
+    if origin and origin not in {same_host, "http://localhost:5173", "http://127.0.0.1:5173"}:
+        await socket.close(code=1008)
+        return
+    await socket.accept()
+    previous = None
+    try:
+        while True:
+            snapshot = await run_in_threadpool(live_revision)
+            if snapshot != previous:
+                await socket.send_json({"type": "dashboard_changed", **snapshot})
+                previous = snapshot
+            try:
+                await asyncio.wait_for(socket.receive_text(), timeout=2)
+            except TimeoutError:
+                pass
+    except WebSocketDisconnect:
+        pass
+
+
+@app.get("/api/investigations/{investigation_id}/export")
+def export_investigation(investigation_id: str, db: Session = Depends(get_db)):
+    investigation, event = copilot_case(investigation_id, db)
+    decisions = db.scalars(
+        select(ActionDecision).where(ActionDecision.investigation_id == investigation_id)
+        .order_by(ActionDecision.action_index)
+    ).all()
+    payload = {
+        "schema_version": 1,
+        "event": serialize_event(event),
+        "investigation": serialize_investigation(investigation, event, db),
+        "analyst_decisions": [
+            {"action_index": decision.action_index, "decision": decision.decision, "decided_at": decision.decided_at}
+            for decision in decisions
+        ],
+    }
+    return JSONResponse(
+        content=jsonable_encoder(payload),
+        headers={"Content-Disposition": f'attachment; filename="{investigation.id}.json"'},
+    )
