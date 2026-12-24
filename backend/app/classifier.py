@@ -10,6 +10,7 @@ from xgboost import XGBClassifier
 
 from .anomaly_model import features, telemetry_features
 from .auth_model import AUTH_TYPES
+from .model_registry import active_classifier
 
 
 TRAIN_SEEDS = (42, 91, 173, 283)
@@ -21,9 +22,17 @@ THRESHOLD = 0.5
 
 @lru_cache(maxsize=1)
 def select_classifier():
+    active = active_classifier()
+    if active is not None:
+        manifest, model = active
+        return manifest["selected_model"], model, manifest["cross_validation"]
+    return train_classifier(TRAIN_SEEDS, TRAIN_SAMPLES_PER_SEED)
+
+
+def train_classifier(seeds, samples_per_seed):
     samples, labels, groups = [], [], []
-    for seed in TRAIN_SEEDS:
-        for values, label in telemetry_features(TRAIN_SAMPLES_PER_SEED, seed):
+    for seed in seeds:
+        for values, label in telemetry_features(samples_per_seed, seed):
             samples.append(values)
             labels.append(int(label))
             groups.append(seed)
@@ -42,7 +51,7 @@ def select_classifier():
             {"max_depth": [2, 4], "learning_rate": [0.05, 0.15]},
         ),
     }
-    cv = GroupKFold(n_splits=len(TRAIN_SEEDS))
+    cv = GroupKFold(n_splits=len(seeds))
     results = {}
     winner, best = "", None
     for name, (estimator, grid) in candidates.items():
@@ -54,6 +63,18 @@ def select_classifier():
     return winner, best.best_estimator_, results
 
 
+def classifier_version():
+    active = active_classifier()
+    return active[0]["version"] if active else "auth-classifier-v1"
+
+
+def classifier_training():
+    active = active_classifier()
+    if active:
+        return tuple(active[0]["training_seeds"]), active[0]["samples_per_seed"]
+    return TRAIN_SEEDS, TRAIN_SAMPLES_PER_SEED
+
+
 def classify(event_type: str, failed_logins: int, recent_failure_events: int) -> dict | None:
     if event_type not in AUTH_TYPES:
         return None
@@ -61,7 +82,7 @@ def classify(event_type: str, failed_logins: int, recent_failure_events: int) ->
     score = float(model.predict_proba([features(failed_logins, recent_failure_events)])[0, 1])
     return {
         "model": name,
-        "model_version": "auth-classifier-v1",
+        "model_version": classifier_version(),
         "score": round(score, 4),
         "threshold": THRESHOLD,
         "label": "suspicious" if score >= THRESHOLD else "routine",
@@ -72,15 +93,16 @@ def evaluate_classifier() -> dict:
     from .evaluate_detection import metrics
 
     name, model, comparison = select_classifier()
+    seeds, samples_per_seed = classifier_training()
     samples, labels = zip(*telemetry_features(HOLDOUT_SAMPLES, HOLDOUT_SEED))
     scores = model.predict_proba(samples)[:, 1]
     return {
-        "training_seeds": TRAIN_SEEDS,
+        "training_seeds": seeds,
         "training_positives": sum(
-            label for seed in TRAIN_SEEDS
-            for _, label in telemetry_features(TRAIN_SAMPLES_PER_SEED, seed)
+            label for seed in seeds
+            for _, label in telemetry_features(samples_per_seed, seed)
         ),
-        "training_samples": len(TRAIN_SEEDS) * TRAIN_SAMPLES_PER_SEED,
+        "training_samples": len(seeds) * samples_per_seed,
         "cross_validation": comparison,
         "selected_model": name,
         "holdout": {

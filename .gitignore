@@ -14,3 +14,7 @@
 frontend/dist/
 .sentinel-qa-*/
 .vscode/
+backend/model-runs/
+backend/mlruns/
+model-runs/
+mlruns/

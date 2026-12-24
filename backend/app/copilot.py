@@ -112,7 +112,7 @@ def generate_reply(provider: str, context: str) -> Reply:
             "actions": actions if "risk" in scoped else [actions[index] for index in plan.action_ids],
         }
         response = httpx.post(
-            "http://127.0.0.1:12434/engines/v1/chat/completions",
+            os.getenv("SENTINEL_MODEL_BASE_URL", "http://127.0.0.1:12434").rstrip("/") + "/engines/v1/chat/completions",
             json={
                 "model": local_model(),
                 "messages": [

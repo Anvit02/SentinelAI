@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
       POSTGRES_DB: sentinelai
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - sentinel_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -15,6 +15,27 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+  app:
+    build: .
+    image: "${SENTINEL_IMAGE:-sentinelai:local}"
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SENTINEL_DB_HOST: db
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+      SENTINEL_AUTH_REQUIRED: "true"
+      SENTINEL_ANALYST_PASSWORD: "${SENTINEL_ANALYST_PASSWORD:-}"
+      SENTINEL_VIEWER_PASSWORD: "${SENTINEL_VIEWER_PASSWORD:-}"
+      SENTINEL_COPILOT_LOCAL_MODEL: "${SENTINEL_COPILOT_LOCAL_MODEL:-}"
+      SENTINEL_MODEL_BASE_URL: "${SENTINEL_MODEL_BASE_URL:-http://host.docker.internal:12434}"
+      SENTINEL_CLASSIFIER_MANIFEST: "${SENTINEL_CLASSIFIER_MANIFEST:-}"
+    ports:
+      - "127.0.0.1:${SENTINEL_PORT:-8080}:8000"
+    volumes:
+      - sentinel_runtime_data:/data
 
 volumes:
   sentinel_postgres_data:
+  sentinel_runtime_data:

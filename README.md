@@ -2,7 +2,7 @@
 
 A local-first security investigation system with a FastAPI backend, deterministic risk scoring, persistent investigation reports, and a React dashboard.
 
-**Status · v0.8.0 prototype in active development.** The demo uses synthetic security events.
+**Status · v0.9.0 prototype in active development.** The demo uses synthetic security events.
 
 ## Run the backend
 
@@ -259,8 +259,149 @@ and choose a page size to browse stored events. Open an investigation and
 choose **Export Report (JSON)** to download its report, event, and analyst
 decisions.
 
+## Full-stack Docker deployment
+
+The development commands above remain available. To run the complete dashboard,
+FastAPI service and PostgreSQL together, create `.env` from `.env.example` if
+it does not exist. Add distinct analyst and viewer passwords (at least 16
+characters each) to an existing `.env` without changing its database password.
+The existing PostgreSQL volume must retain its original password. Then run:
+
+```bash
+docker compose up -d --build --wait
+docker compose ps
+```
+
+Open http://127.0.0.1:8080. Your browser prompts for HTTP Basic credentials.
+Sign in as `analyst` to investigate, update status, use the copilot and control
+the simulator, or as `viewer` to browse, filter, open and export saved reports.
+Use a separate browser profile or private window to switch identities. Both
+HTTP and WebSocket requests are checked; writes by viewers and cross-origin
+browser writes are rejected. The full stack requires authentication and binds
+both published ports to the loopback interface. Basic credentials must only be
+used over loopback or a protected encrypted connection. Raw development mode
+without `SENTINEL_AUTH_REQUIRED=true` is intended for trusted local use.
+
+`docker compose stop` pauses services and preserves named data volumes. A
+normal `docker compose up -d --wait` resumes them. Do not remove volumes if
+you want to keep your records. The container runs a single non-root API worker
+and serves the compiled frontend from the same origin. For local generative
+and embedding functionality, enable Docker Model Runner's TCP endpoint, set
+`SENTINEL_COPILOT_LOCAL_MODEL=ai/qwen2.5:3B-Q4_K_M` and use the configured
+`SENTINEL_MODEL_BASE_URL` (the Compose default reaches the host on port 12434).
+Without a reachable model, the existing local and topic-lookup fallbacks apply.
+
+### Database upgrades and backups
+
+Alembic upgrades the configured database on startup. Revision 0001 adopts
+compatible unversioned tables and creates missing tables. Revision 0002 archives
+orphan and duplicate investigations/decisions in `integrity_archive`, keeps the
+most recent case per event, and carries matching action decisions forward by
+most recent decision time. A unique investigation/event index and SQLite foreign
+key enforcement protect new records. No event is deleted by the migration.
+Back up an existing database before upgrading, and run migrations with the old
+application stopped. On PostgreSQL you can run `pg_dump` from the `db` container
+and store the dump outside the container. On SQLite stop the backend and copy
+the database file. To run the migration separately, use `alembic upgrade head`
+from `backend` with the same database settings. Restore the pre-upgrade backup
+if rollback is needed. Run one application instance per database during upgrades.
+
+## MLOps and model management
+
+The authentication classifier has a retraining pipeline using grouped seed
+cross-validation and a disjoint synthetic holdout. Generate a candidate locally:
+
+```bash
+cd backend
+python -m app.retrain --output model-runs
+```
+
+Optionally provide `--seeds 42 91 173 283 --samples-per-seed 1000`. The pipeline
+records training parameters, model selection metrics, precision, recall, F1,
+ROC-AUC and artifacts in a local MLflow SQLite experiment store. It writes a
+versioned directory with `classifier.joblib` and `manifest.json`. A successful
+run does not automatically replace the active model. Review holdout results,
+then set `SENTINEL_CLASSIFIER_MANIFEST` to the candidate's absolute manifest
+path in the backend environment and restart. Remove that variable and restart
+to use the original reproducible baseline. Only load trusted locally produced
+artifacts; the checksum verifies consistency, and the runtime validates the
+scikit-learn version. In Compose, generate candidates inside the persistent
+runtime volume using `docker compose exec app python -m app.retrain --output /data/model-runs`,
+set the manifest path under `/data/model-runs` in `.env`, then recreate the app
+with `docker compose up -d app`. Assessment snapshots retain their model version.
+
+To inspect the local MLflow tracking store from Python:
+
+```python
+from mlflow import MlflowClient
+from pathlib import Path
+client = MlflowClient(tracking_uri="sqlite:///" + Path("model-runs/experiments.db").resolve().as_posix())
+experiment = client.get_experiment_by_name("SentinelAI-authentication")
+print(client.search_runs([experiment.experiment_id]))
+```
+
+Use **Model & Service Health** in the dashboard or the authenticated endpoints
+`/api/models` and `/api/models/drift?hours=24`
+to inspect the selected model version and monitor recent authentication features
+against training histograms. Population Stability Index (PSI) is reported once
+at least 30 scored authentication events using the active classifier are stored.
+The heuristic monitoring thresholds are 0.10 for watch and 0.25 for drift.
+These measure feature-distribution change on synthetic data, not classifier
+accuracy. Review before retraining or promoting a candidate.
+
+## Monitoring, testing and delivery
+
+`/api/health` checks database connectivity. Authenticated `/api/metrics`
+provides per-route request counts, HTTP errors, mean and maximum latency. The
+service logs only method, route template, response status and elapsed time;
+container HTTP access logs are disabled to avoid recording event IDs or queries.
+Metrics reset on restart. Run the read-only benchmark from the project root
+with `SENTINEL_VIEWER_PASSWORD` set in the process environment:
+
+```bash
+python scripts/benchmark.py --url http://127.0.0.1:8080 --requests 200 --concurrency 10
+```
+
+`backend/.venv` must be active or HTTPX must be installed in the Python
+environment. The benchmark measures warmed dashboard API throughput and latency. A Milestone 9
+Docker Desktop run against the disposable PostgreSQL deployment (39 synthetic
+events, 200 mixed read requests, concurrency 10) returned 200/200 successful
+responses, 184.75 requests/second, median 51.66 ms, p95 74.16 ms and maximum
+82.34 ms. Results vary by machine, data volume and concurrent workload.
+`python scripts/smoke.py` is a separate write workflow intended only for a
+**disposable** Compose database; set both QA role passwords in the process
+environment first. GitHub Actions runs the backend tests, frontend build,
+container smoke test and latency benchmark. Tagged releases that pass these
+checks are delivered as images to GitHub Container Registry.
+
+### Cloud deployment instructions (AWS EC2)
+
+The local installation is the validated deployment target. A future AWS demo
+can use the same single-host Compose configuration behind an SSH tunnel, which
+keeps Basic credentials and data inside the encrypted connection. Cloud hosting
+has not been provisioned. Launch an x86-64 Ubuntu LTS EC2 instance with enough
+memory for the ML models (4 GB minimum suggested for the demo, excluding local
+LLM inference), a persistent EBS volume, and a security group permitting SSH
+only from your IP. Install Docker Engine and the Compose plugin, clone the repo,
+configure a private `.env` with individual strong passwords, then run
+`docker compose up -d --build --wait` on the instance. Keep the database and app
+ports on loopback. From your workstation, tunnel the dashboard:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 ubuntu@<instance-public-dns>
+```
+
+Open `http://127.0.0.1:8080` locally. The cloud instance can use the built-in
+copilot fallback without a model runner. If a public endpoint is needed later,
+configure HTTPS with a trusted TLS reverse proxy and an appropriate origin and
+access-control policy before exposing the application. Back up PostgreSQL and
+restrict SSH, and stop or terminate the instance when appropriate to manage cost.
+See [EC2 security groups](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/creating-security-group.html)
+and [Docker Compose deployment](https://docs.docker.com/compose/how-tos/production/).
+
 ## Roadmap
 
-The next milestones cover deployment and portfolio preparation.
+Milestone 9 covers local deployment and MLOps; cloud deployment instructions are
+prepared for future use. Milestone 10 covers documentation and portfolio preparation.
 
 **Safety:** All identities and events are synthetic. Recommendations never automatically block accounts or IPs.

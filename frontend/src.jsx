@@ -1,5 +1,6 @@
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
+import ModelHealth from "./ModelHealth.jsx";
 import LiveOverview from "./LiveOverview.jsx";
 import Copilot from "./Copilot.jsx";
 import { createRoot } from "react-dom/client";
@@ -125,6 +126,9 @@ function App() {
   const [simulation, setSimulation] = useState({running: false, generated: 0});
   const [simulationPending, setSimulationPending] = useState(false);
   const [connection, setConnection] = useState("Connecting");
+  const [role, setRole] = useState(null);
+  const [monitoringRefresh, setMonitoringRefresh] = useState(0);
+  const readOnly = role !== "analyst";
   const requestSequence = useRef(0);
   const reloadRef = useRef(null);
 
@@ -138,7 +142,7 @@ function App() {
     let response;
 
     try {
-      response = await fetch(API + path, options);
+      response = await fetch(new URL(API + path, window.location.origin), options);
     } catch {
       throw new Error(
         "Unable to connect to FastAPI. " +
@@ -178,12 +182,13 @@ function App() {
       search, event_type: eventType, alerts_only: String(alertsOnly),
       page: String(eventPage), page_size: String(pageSize),
     });
-    const [eventData, investigationData, statsData, analyticsData, simulationData] = await Promise.all([
+    const [eventData, investigationData, statsData, analyticsData, simulationData, sessionData] = await Promise.all([
       getJSON("/api/event-feed?" + params),
       getJSON("/api/investigation-feed"),
       getJSON("/api/stats"),
       getJSON("/api/dashboard/analytics?hours=" + hours),
       getJSON("/api/simulator"),
+      getJSON("/api/session"),
     ]);
     if (sequence !== requestSequence.current) return;
     setEvents(eventData.items);
@@ -194,6 +199,7 @@ function App() {
     setStats(statsData);
     setAnalytics(analyticsData);
     setSimulation(simulationData);
+    setRole(sessionData.role);
   }, [getJSON, search, eventType, alertsOnly, eventPage, pageSize, hours]);
   reloadRef.current = loadDashboard;
 
@@ -217,7 +223,7 @@ function App() {
     let socket;
     let retry;
     function connect() {
-      const url = new URL(API + "/ws/events", window.location.href);
+      const url = new URL(API + "/ws/events", window.location.origin);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       socket = new WebSocket(url);
       socket.onopen = () => { if (active) { setConnection("Live"); setError(""); } };
@@ -533,9 +539,13 @@ function App() {
         </button>
 
 
+        <button type="button" className={"nav " + (page === "monitoring" ? "active" : "")}
+          onClick={() => setPage("monitoring")}>
+          <Activity size={18} /> Model & Service Health
+        </button>
         <div className="sideBottom">
 
-          PROTOTYPE v0.8
+          PROTOTYPE v0.9
 
           <br />
 
@@ -571,7 +581,7 @@ function App() {
 
               {page === "overview"
                 ? "Threat Intelligence Dashboard"
-                : "Security Investigations"}
+                : page === "monitoring" ? "Model & Service Health" : "Security Investigations"}
 
             </h1>
 
@@ -580,7 +590,7 @@ function App() {
 
               {page === "overview"
                 ? "Investigate suspicious events with evidence-backed risk analysis."
-                : "Review investigation history and manage analyst workflows."}
+                : page === "monitoring" ? "Monitor model versions, feature shifts and API latency." : "Review investigation history and manage analyst workflows."}
 
             </p>
 
@@ -598,7 +608,7 @@ function App() {
 
             <button
               type="button"
-              onClick={refreshData}
+              onClick={page === "monitoring" ? () => setMonitoringRefresh(value => value + 1) : refreshData}
               disabled={refreshing || busy}
               style={{
                 display: "inline-flex",
@@ -621,6 +631,7 @@ function App() {
               {connection}
 
             </div>
+            {role && <span className="tag safe">{role === "analyst" ? "Analyst" : "Viewer"}</span>}
 
           </div>
 
@@ -662,6 +673,8 @@ function App() {
 
           </section>
 
+        ) : page === "monitoring" ? (
+          <ModelHealth request={getJSON} refresh={monitoringRefresh} />
         ) : page === "overview" ? (
 
           <>
@@ -737,7 +750,7 @@ function App() {
                 <p>{simulation.running ? "Generating synthetic events" : simulation.stopping ? "Stopping" : "Simulator paused"} · {simulation.generated} generated · {stats.alerts ?? 0} automatic alerts</p>
                 {simulation.error && <p role="alert">{simulation.error}</p>}
               </div>
-              <button type="button" disabled={simulationPending || simulation.stopping} onClick={toggleSimulation}>
+              <button type="button" disabled={readOnly || simulationPending || simulation.stopping} onClick={toggleSimulation}>
                 {simulation.running ? "Stop Simulator" : "Start Simulator"}
               </button>
             </section>
@@ -756,7 +769,7 @@ function App() {
                   <h2>Security event stream</h2>
 
                   <p>
-                    Select an event to run the investigation engine.
+                    {role === "viewer" ? "Viewer access · open saved reports from Investigations." : "Select an event to run the investigation engine."}
                   </p>
 
                 </div>
@@ -852,7 +865,7 @@ function App() {
                           <button
                             type="button"
                             onClick={() => investigate(event)}
-                            disabled={busy || refreshing}
+                            disabled={readOnly || busy || refreshing}
                           >
 
                             Investigate
@@ -912,7 +925,7 @@ function App() {
                   </p>
 
                 </div>
-                {report && <a className="exportLink" href={API + "/api/investigations/" + encodeURIComponent(report.id) + "/export"} download>Export Report (JSON)</a>}
+                {report && <a className="exportLink" href={new URL(API + "/api/investigations/" + encodeURIComponent(report.id) + "/export", window.location.origin).href} download>Export Report (JSON)</a>}
 
               </div>
 
@@ -1034,7 +1047,7 @@ function App() {
                       REPORT DETAILS
                   ---------------------------------------- */}
 
-                  <Copilot key={report.id} investigationId={report.id} request={getJSON} />
+                  <Copilot key={report.id} investigationId={report.id} request={getJSON} readOnly={readOnly} />
 
                   {report.hybrid_risk && (
                     <section className="reportTop" aria-label="Hybrid risk assessment">
@@ -1370,7 +1383,7 @@ function App() {
 
                         <select
                           value={item.status}
-                          disabled={busy || refreshing}
+                          disabled={readOnly || busy || refreshing}
                           onChange={(e) =>
                             updateStatus(item, e.target.value)
                           }

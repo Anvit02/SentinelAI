@@ -1,0 +1,65 @@
+name: SentinelAI CI and delivery
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - run: python -m pytest -q
+        working-directory: backend
+      - name: Reproduce classifier candidate
+        run: python -m app.retrain --output "$RUNNER_TEMP/sentinelai-model-runs"
+        working-directory: backend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: frontend
+      - name: Compose integration and latency smoke test
+        env:
+          POSTGRES_PASSWORD: ci-postgres-test-only
+          SENTINEL_ANALYST_PASSWORD: ci-analyst-test-password
+          SENTINEL_VIEWER_PASSWORD: ci-viewer-test-password
+          SENTINEL_PORT: 18080
+          POSTGRES_PORT: 15432
+        run: |
+          docker compose up -d --build --wait --wait-timeout 180
+          python scripts/smoke.py --url http://127.0.0.1:18080
+          python scripts/benchmark.py --url http://127.0.0.1:18080 --requests 100 --concurrency 10
+      - name: Tear down CI test containers
+        if: always()
+        env:
+          POSTGRES_PASSWORD: ci-postgres-test-only
+        run: docker compose down -v
+  deliver:
+    needs: quality
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and push tagged image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME}"
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"

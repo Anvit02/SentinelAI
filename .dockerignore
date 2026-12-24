@@ -1,0 +1,17 @@
+.git
+.env
+.env.*
+**/.venv
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/*.log
+**/*.jsonl
+**/model-runs
+**/mlruns
+.sentinel-qa-*
+.vscode

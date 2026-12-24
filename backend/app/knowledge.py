@@ -64,7 +64,7 @@ def knowledge_query(question: str, event_type: str) -> str | None:
 def embed(texts: list[str], *, query: bool = False) -> np.ndarray:
     prefix = "search_query: " if query else "search_document: "
     response = httpx.post(
-        "http://127.0.0.1:12434/engines/llama.cpp/v1/embeddings",
+        os.getenv("SENTINEL_MODEL_BASE_URL", "http://127.0.0.1:12434").rstrip("/") + "/engines/llama.cpp/v1/embeddings",
         json={"model": EMBEDDING_MODEL, "input": [prefix + text for text in texts]},
         timeout=60,
     )

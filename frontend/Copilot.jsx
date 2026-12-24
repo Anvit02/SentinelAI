@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from "react";
 
-export default function Copilot({investigationId, request}) {
+export default function Copilot({investigationId, request, readOnly = false}) {
   const endpoint = "/api/investigations/" + encodeURIComponent(investigationId) + "/copilot";
   const [caseState, setCaseState] = useState(null);
   const [question, setQuestion] = useState("");
@@ -74,7 +74,7 @@ export default function Copilot({investigationId, request}) {
             : "Local mode answers from the investigation and related events."}</p>
           <div className="copilotControls">
             {["Summarize this case", "What events are related?", "What actions are recommended?", "What MITRE ATT&CK techniques relate to this case?"].map(prompt => (
-              <button key={prompt} type="button" disabled={pending} onClick={() => send(prompt)}>{prompt}</button>
+              <button key={prompt} type="button" disabled={readOnly || pending} onClick={() => send(prompt)}>{prompt}</button>
             ))}
           </div>
           <div role="log" aria-label="Copilot conversation">
@@ -106,9 +106,9 @@ export default function Copilot({investigationId, request}) {
           </div>
           <form className="copilotControls" onSubmit={event => { event.preventDefault(); send(question); }}>
             <label htmlFor="copilot-question">Ask about this investigation</label>
-            <input id="copilot-question" value={question} maxLength={500} disabled={pending}
+            <input id="copilot-question" value={question} maxLength={500} disabled={readOnly || pending}
               onChange={event => setQuestion(event.target.value)} />
-            <button type="submit" disabled={pending || !question.trim()}>Ask</button>
+            <button type="submit" disabled={readOnly || pending || !question.trim()}>Ask</button>
           </form>
           {pending && <p role="status">Working…</p>}
           <h4>Analyst decisions</h4>
@@ -121,7 +121,7 @@ export default function Copilot({investigationId, request}) {
               ) : (
                 <div className="copilotControls">
                   {["approved", "rejected"].map(decision => (
-                    <button type="button" key={decision} disabled={pending}
+                    <button type="button" key={decision} disabled={readOnly || pending}
                       aria-label={(decision === "approved" ? "Approve " : "Reject ") + action}
                       onClick={() => decide(index, decision)}>
                       {decision === "approved" ? "Approve" : "Reject"}

@@ -4,7 +4,7 @@ from functools import lru_cache
 from itertools import islice
 
 from .anomaly_model import features, telemetry_features
-from .classifier import TRAIN_SAMPLES_PER_SEED, TRAIN_SEEDS, select_classifier
+from .classifier import classifier_training, select_classifier
 
 
 WEIGHTS = (0.1, 0.1, 0.8)
@@ -25,8 +25,9 @@ def blend(rule_score: float, anomaly_score: float, classifier_score: float, weig
 def reference_distribution():
     background = []
     bounds = [0.0, 0.0]
-    for seed in TRAIN_SEEDS:
-        rows = list(telemetry_features(TRAIN_SAMPLES_PER_SEED, seed))
+    seeds, samples_per_seed = classifier_training()
+    for seed in seeds:
+        rows = list(telemetry_features(samples_per_seed, seed))
         values = [sample for sample, _ in rows]
         background.extend(islice(values, 0, None, 16))
         bounds = [max(current, max(column)) for current, column in zip(bounds, zip(*values))]

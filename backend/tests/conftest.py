@@ -8,6 +8,8 @@ test_directory = TemporaryDirectory(prefix="sentinelai-tests-")
 database = Path(test_directory.name) / "test.db"
 os.environ["DATABASE_URL"] = "sqlite:///" + database.as_posix()
 os.environ["SENTINEL_COPILOT_LOCAL_MODEL"] = ""
+os.environ["SENTINEL_AUTH_REQUIRED"] = "false"
+os.environ.pop("SENTINEL_CLASSIFIER_MANIFEST", None)
 
 
 def pytest_sessionfinish():
