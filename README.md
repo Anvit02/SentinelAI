@@ -372,7 +372,8 @@ responses, 184.75 requests/second, median 51.66 ms, p95 74.16 ms and maximum
 **disposable** Compose database; set both QA role passwords in the process
 environment first. GitHub Actions runs the backend tests, frontend build,
 container smoke test and latency benchmark. Tagged releases that pass these
-checks are delivered as images to GitHub Container Registry.
+checks are delivered as images to GitHub Container Registry. The manual workflow
+accepts an existing release tag to repeat delivery from that exact source.
 
 ### Cloud deployment instructions (AWS EC2)
 
