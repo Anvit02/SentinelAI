@@ -116,6 +116,7 @@ function App() {
 
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
+  const invalidSearch = Array.from(search).length > 255;
   const [eventType, setEventType] = useState("");
   const [alertsOnly, setAlertsOnly] = useState(false);
   const [eventPage, setEventPage] = useState(1);
@@ -129,6 +130,7 @@ function App() {
   const [role, setRole] = useState(null);
   const [monitoringRefresh, setMonitoringRefresh] = useState(0);
   const readOnly = role !== "analyst";
+  const savedScores = new Map(investigations.map(item => [item.event_id, item.risk_score]));
   const requestSequence = useRef(0);
   const reloadRef = useRef(null);
 
@@ -183,7 +185,7 @@ function App() {
       page: String(eventPage), page_size: String(pageSize),
     });
     const [eventData, investigationData, statsData, analyticsData, simulationData, sessionData] = await Promise.all([
-      getJSON("/api/event-feed?" + params),
+      invalidSearch ? {items: [], total: 0} : getJSON("/api/event-feed?" + params),
       getJSON("/api/investigation-feed"),
       getJSON("/api/stats"),
       getJSON("/api/dashboard/analytics?hours=" + hours),
@@ -200,7 +202,7 @@ function App() {
     setAnalytics(analyticsData);
     setSimulation(simulationData);
     setRole(sessionData.role);
-  }, [getJSON, search, eventType, alertsOnly, eventPage, pageSize, hours]);
+  }, [getJSON, search, invalidSearch, eventType, alertsOnly, eventPage, pageSize, hours]);
   reloadRef.current = loadDashboard;
 
   useEffect(() => {
@@ -783,7 +785,7 @@ function App() {
 
 
               <div className="feedControls">
-                <label>Search events <input aria-label="Search events" value={search} onChange={e => {setSearch(e.target.value); setEventPage(1);}} placeholder="Event ID, account or IP" /></label>
+                <label>Search events <input aria-label="Search events" aria-invalid={invalidSearch} value={search} onChange={e => {setSearch(e.target.value); setEventPage(1);}} placeholder="Event ID, account or IP" /></label>
                 <label>Event type <select aria-label="Event type" value={eventType} onChange={e => {setEventType(e.target.value); setEventPage(1);}}>
                   <option value="">All types</option>
                   {["normal_login", "failed_login", "brute_force", "impossible_travel", "token_creation", "privilege_escalation"].map(type => <option key={type} value={type}>{formatText(type)}</option>)}
@@ -791,6 +793,7 @@ function App() {
                 <label><input type="checkbox" checked={alertsOnly} onChange={e => {setAlertsOnly(e.target.checked); setEventPage(1);}} /> Alerts only</label>
                 <button type="button" onClick={() => {setSearch(""); setEventType(""); setAlertsOnly(false); setEventPage(1);}}>Clear Filters</button>
               </div>
+              {invalidSearch && <p className="error" role="alert">Search must be 255 characters or fewer.</p>}
               <div className="tableWrap">
 
                 <table>
@@ -817,7 +820,7 @@ function App() {
 
                   <tbody>
 
-                    {events.map((event) => (
+                    {!invalidSearch && events.map((event) => (
 
                       <tr key={event.id}>
 
@@ -859,7 +862,9 @@ function App() {
                             <span className={"tag " + (event.assessment.alert ? "warn" : "safe")}>
                               {event.assessment.alert ? "Automatic alert" : "Scored"} · {event.assessment.rule_score}/100
                             </span>
-                          ) : <span>Awaiting live score</span>}
+                          ) : <span>{savedScores.has(event.id)
+                            ? "Investigated · " + savedScores.get(event.id) + "/100"
+                            : "No live assessment"}</span>}
                         </td>
                         <td>
                           <button
@@ -887,15 +892,15 @@ function App() {
               </div>
 
 
-              <div className="feedControls">
+              {!invalidSearch && <div className="feedControls">
                 <button type="button" disabled={eventPage <= 1} onClick={() => setEventPage(value => value - 1)}>Previous</button>
                 <span>Page {eventPage} of {Math.max(1, Math.ceil(eventTotal / pageSize))} · {eventTotal} events</span>
                 <button type="button" disabled={eventPage * pageSize >= eventTotal} onClick={() => setEventPage(value => value + 1)}>Next</button>
                 <label>Rows <select aria-label="Events per page" value={pageSize} onChange={e => {setPageSize(Number(e.target.value)); setEventPage(1);}}>
                   <option value={5}>5</option><option value={10}>10</option><option value={25}>25</option>
                 </select></label>
-              </div>
-              {events.length === 0 && (
+              </div>}
+              {!invalidSearch && events.length === 0 && (
 
                 <div className="empty">
 

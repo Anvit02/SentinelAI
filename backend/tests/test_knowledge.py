@@ -45,7 +45,7 @@ def test_reference_answer_citations_and_fallback(monkeypatch):
     monkeypatch.setattr(copilot, "retrieve", lambda query: {"mode": "semantic", "sources": [source]})
     monkeypatch.setattr(copilot, "provider_name", lambda: "docker")
     monkeypatch.setattr(copilot, "generate_reply", lambda *args: copilot.Reply(
-        answer="Repeated guesses may indicate brute force.", evidence_ids=[source["id"]], action_ids=[]))
+        answer="T1110:0 describes brute force.", evidence_ids=[source["id"]], action_ids=[]))
     with TestClient(app) as client:
         report = client.post("/api/investigations/evt-002").json()
         url = f"/api/investigations/{report['id']}/copilot"
@@ -53,6 +53,10 @@ def test_reference_answer_citations_and_fallback(monkeypatch):
         assert response.status_code == 200
         answer = response.json()
         assert answer["mode"] == "generative"
+        assert answer["answer"] == "T1110 describes brute force."
+        monkeypatch.setattr(copilot, "generate_reply", lambda *args: copilot.Reply(
+            answer="T1110.003", evidence_ids=[source["id"]], action_ids=[]))
+        assert client.post(url, json={"question": "Explain brute force"}).json()["mode"] == "local_fallback"
         assert answer["sources"] == [source] and answer["suggested_actions"] == []
         monkeypatch.setattr(copilot, "generate_reply", lambda *args: copilot.Reply(
             answer="Fabricated source", evidence_ids=["fake"], action_ids=[]))

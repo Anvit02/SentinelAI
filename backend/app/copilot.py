@@ -238,8 +238,15 @@ def ask_knowledge(question: str, query: str) -> dict:
         cited = set(reply.evidence_ids)
         if not cited or not cited <= evidence.keys() or reply.action_ids:
             raise ValueError("Invalid reference citation")
-        answer = reply.answer
         sources = [source for source in sources if source["id"] in cited]
+        # Internal passage keys must never appear as public technique identifiers.
+        identifiers = {source["id"]: source["source_id"] for source in sources}
+        answer = re.sub(r"(?<![\w.])(?:T\d{4}(?:\.\d{3})?|NIST-SP800-61R3):\d+\b",
+                        lambda match: identifiers[match.group()], reply.answer)
+        public_ids = set(identifiers.values())
+        for technique in re.findall(r"\bT\d{4}(?:\.\d{3})?\b", answer, re.IGNORECASE):
+            if technique.upper() not in public_ids:
+                raise ValueError("Uncited technique in answer")
         mode = "generative"
     except (httpx.HTTPError, ValidationError, ValueError, KeyError, TypeError, AttributeError, IndexError):
         answer = " ".join(source["text"] for source in sources)
